@@ -1,1 +1,10 @@
 Contexte_projet.txt
+docs/
+.ipynb_checkpoints/
+__pycache__/
+venv/
+.venv/
+.env
+
+# Modele DistilBERT fine-tune : ~260 Mo, regenere par le notebook
+distilbert_spam/

@@ -1,0 +1,30 @@
+# AT&T Spam Detector - dependances
+# Python 3.11 ou superieur (teste sur 3.13.5)
+#
+# Installation :
+#   pip install -r requirements.txt
+#
+# torch est installe en version CPU. Pour une machine avec GPU CUDA, remplacer
+# la ligne torch par l'instruction adaptee depuis https://pytorch.org/get-started/
+
+# --- Deep learning -----------------------------------------------------------
+tensorflow==2.20.0
+keras==3.13.2
+
+# --- Transfer learning (DistilBERT) ------------------------------------------
+# torch CPU : pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch==2.13.0
+transformers==5.1.0
+
+# --- Donnees et modeles classiques -------------------------------------------
+scikit-learn==1.7.2
+pandas==2.3.1
+numpy==2.3.1
+
+# --- Visualisation -----------------------------------------------------------
+matplotlib==3.10.6
+seaborn==0.13.2
+
+# --- Notebook ----------------------------------------------------------------
+notebook>=7.0
+nbformat==5.10.4

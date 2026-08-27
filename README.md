@@ -1,393 +1,367 @@
-# AT&T Spam Detector 🕵️‍♀️
+# AT&T Spam Detector
 
-## Détecteur automatique de SPAM par Deep Learning
+## Détection automatique de SPAM par Deep Learning
 
-## 🎯 Vue d'ensemble du projet
+Projet de formation Jedha — détecteur de spam SMS pour **AT&T Inc.**, entraîné
+uniquement sur le contenu textuel des messages.
 
-Ce projet développe un **système de détection automatique de spam** utilisant le **Deep Learning** pour AT&T Inc., la plus grande entreprise de télécommunications au monde. L'objectif est de protéger les utilisateurs contre l'exposition constante aux messages spam en identifiant automatiquement les messages indésirables basé uniquement sur leur contenu textuel.
-
-**Approche** : LSTM Bidirectionnel avec Embeddings
-**Dataset** : 5,572 SMS labelisés (ham/spam)
-**Performance** : **98.83% d'accuracy**
-
----
-
-## 💼 Contexte business
-
-### À propos d'AT&T
-AT&T Inc. est une multinationale américaine de télécommunications dont le siège est à Dallas, Texas. C'est :
-- 🌍 La plus grande entreprise de télécommunications au monde (par revenu)
-- 📱 Le 3ème fournisseur de services mobiles aux États-Unis
-- 💰 Classée 13ème au Fortune 500 avec des revenus de **168,8 milliards $** (2022)
-
-### Problématique
-Les utilisateurs d'AT&T font face à une **exposition constante aux messages spam**, ce qui dégrade leur expérience utilisateur et peut présenter des risques de sécurité. AT&T a pu manuellement signaler les spams pendant un temps, mais recherche maintenant une **solution automatisée** pour :
-
-- ✅ Détecter les spams en temps réel
-- ✅ Protéger les utilisateurs sans intervention manuelle
-- ✅ Réduire les coûts de modération
-- ✅ Améliorer l'expérience client
+**Livrable** : `spam_detector_final.ipynb` — un notebook qui exécute le preprocessing,
+entraîne **quatre familles de modèles** (du baseline trivial au transfer learning) et
+énonce les performances atteintes.
 
 ---
 
-## 📊 Jeu de données
+## Résultat en une ligne
 
-### Structure
-**Source** : Dataset SMS Spam Collection
-**Format** : CSV (`spam-data.csv`)
-**Taille** : 5,572 messages SMS
+> **F1 de 0,9435 sur la classe spam** (accuracy 98,64 %, ROC-AUC 0,990), mesuré sur
+> 1 028 messages de test dont 124 spams, **après suppression de 435 doublons qui
+> faisaient fuiter 11,6 % du jeu de test dans le jeu d'entraînement**.
+>
+> Au seuil de production retenu (0,935, réglé sur la validation selon un coût métier
+> de 10:1), le modèle bloque **103 spams sur 124 sans bloquer un seul message
+> légitime** : precision 100 %, recall 83,06 %.
 
-### Distribution
-| Classe | Nombre | Pourcentage |
-|--------|--------|-------------|
-| **Ham (légitimes)** | 4,825 | 86.6% |
-| **Spam** | 747 | 13.4% |
-
-### Caractéristiques
-```
-Colonnes : v1 (label), v2 (message)
-Encodage : latin-1
-Langues  : Principalement anglais
-```
-
-### Insights sur les données
-- **Longueur moyenne des messages Ham** : 71 caractères (~14 mots)
-- **Longueur moyenne des messages Spam** : 139 caractères (~24 mots)
-- **Les spams sont 2x plus longs** que les messages légitimes
-- **Mots-clés spam fréquents** : FREE, WINNER, URGENT, CLAIM, PRIZE
-
-### Exemples de messages
-
-**Ham (légitimes)** :
-```
-"Ok lar... Joking wif u oni..."
-"I'm gonna be home soon and i don't want to talk about this stuff anymore tonight"
-"Nah I don't think he goes to usf, he lives around here though"
-```
-
-**Spam** :
-```
-"WINNER!! As a valued network customer you have been selected to receive a £900 prize reward!"
-"Free entry in 2 a wkly comp to win FA Cup final tkts 21st May 2005. Text FA to 87121"
-"URGENT! You have won a 1 week FREE membership in our £100,000 Prize Jackpot!"
-```
+Le baseline à battre — tout classer en « ham » — atteint déjà **87,94 %** d'accuracy.
+C'est pourquoi la métrique de décision de ce projet est le **F1 sur la classe spam**,
+pas l'accuracy.
 
 ---
 
-## 🛠️ Stack technique
+## Contexte business
 
-### Frameworks & Bibliothèques
-```python
-# Deep Learning
-tensorflow, keras
-tensorflow.keras.layers (Embedding, LSTM, Dense, Dropout, Bidirectional)
+AT&T Inc. est la plus grande entreprise de télécommunications au monde par le revenu
+(168,8 Md$ en 2022, 13ᵉ au Fortune 500). Ses utilisateurs subissent une exposition
+constante aux SMS indésirables. Le signalement manuel ne passe pas à l'échelle : il
+faut une détection automatique.
 
-# Data Processing
-pandas, numpy
-sklearn (train_test_split, metrics)
+**L'arbitrage métier est asymétrique**, et c'est lui qui pilote tout le projet :
 
-# Text Processing
-tensorflow.keras.preprocessing (Tokenizer, pad_sequences)
+| Erreur | Conséquence | Coût |
+|---|---|---|
+| **Faux positif** — un SMS légitime est bloqué | Code bancaire perdu, message d'un proche jamais reçu | **Élevé**, et directement imputable à l'opérateur |
+| **Faux négatif** — un spam passe | Désagréable | **Faible** : c'est la situation actuelle sans filtre |
 
-# Visualization
-matplotlib, seaborn
-```
-
-### Environnement
-- **Python** : 3.8+
-- **TensorFlow** : 2.20.0
-- **Jupyter Notebook** : Pour le développement interactif
-- **GPU** : Non requis (entraînement rapide sur CPU)
+Le seuil de décision est donc choisi en minimisant `10 × FP + 1 × FN`, et non laissé
+à la valeur par défaut de 0,5.
 
 ---
 
-## 📁 Structure du projet
+## Données
+
+**Source** : UCI *SMS Spam Collection* — Almeida & Gómez Hidalgo, 2011.
+
+### Nettoyage : trois problèmes réels dans le fichier source
+
+| Problème | Constat | Traitement |
+|---|---|---|
+| **Colonnes `Unnamed`** | 50 lignes ont leur message débordé sur `Unnamed: 2/3/4` (guillemets mal échappés) | Texte reconstitué, pas jeté |
+| **Encodage** | 258 messages contiennent `å£` au lieu de `£` | Cause identifiée : UTF-8 interprété en MacRoman → aller-retour d'encodage |
+| **Doublons** | 435 messages strictement identiques | Supprimés **avant** le split |
+
+> **`£` est un marqueur de spam majeur** : 33,9 % des spams en contiennent. Corrompu,
+> il était tokenisé comme un mot exotique et le signal était perdu.
+
+### Fuite de données : le point le plus important du nettoyage
+
+Sans déduplication, `train_test_split` répartit les doublons des deux côtés :
+**129 des 1 115 messages de test (11,6 %) étaient présents à l'identique dans le train**,
+dont 30 des 149 spams. Un cinquième des spams de test pouvait donc être classé
+correctement par simple mémorisation.
+
+La déduplication se fait en **deux temps**, et c'est le point subtil :
 
 ```
-att_project/
-├── README.md                          # Documentation du projet
-├── Contexte_projet.txt                # Brief et guide du projet
-├── spam-data.csv                      # Dataset (5,572 SMS)
-├── spam_detector_final.ipynb          # Notebook principal
-├── att_spam_detector_lstm.h5          # Modèle LSTM entraîné (9 MB)
-├── tokenizer.pkl                      # Tokenizer sauvegardé
-├── model_params.pkl                   # Hyperparamètres du modèle
-└── .gitignore                         # Fichier git ignore
+1. sur le texte brut                    → 414 doublons
+2. sur le texte normalisé               →  21 doublons supplémentaires
 ```
+
+Après normalisation, deux spams qui ne différaient que par leur numéro de téléphone
+(`...call 09061701461` / `...call 08007654321`) deviennent **le même exemple** pour le
+modèle. La déduplication doit porter sur la représentation réellement vue par le
+modèle, pas sur le fichier source.
+
+### Dataset final
+
+| | Messages | Part |
+|---|---|---|
+| Ham | 4 516 | 87,9 % |
+| Spam | 621 | 12,1 % |
+| **Total** | **5 137** | (5 572 bruts − 435 doublons) |
+
+### Split en trois, stratifié
+
+| Jeu | Taille | Rôle |
+|---|---|---|
+| Train | 3 287 | Apprentissage des poids |
+| **Validation** | **822** | EarlyStopping **et choix du seuil** |
+| Test | 1 028 (124 spams) | Mesure finale, consulté une seule fois |
+
+Le notebook vérifie par assertion qu'aucun message ne fuit entre les trois jeux,
+sur les deux représentations (texte normalisé et texte brut).
+
+> **Le seuil de décision est réglé sur la validation, jamais sur le test.** Un seuil
+> choisi en regardant le test est un paramètre appris sur le test : le score rapporté
+> ne serait plus une estimation honnête de la performance en production.
 
 ---
 
-## 🧠 Architecture du modèle
+## Modèles et résultats
 
-### Modèle : LSTM Bidirectionnel
+Tous les modèles sont évalués sur **le même jeu de test**. Le tableau est **généré par
+code** depuis un registre de résultats : aucun chiffre n'est recopié à la main.
 
-```
-Input (SMS texte)
-    ↓
-Tokenization + Padding (séquences de 100 tokens)
-    ↓
-┌─────────────────────────────────────┐
-│  Embedding Layer (128 dimensions)   │  → Conversion mots → vecteurs
-└─────────────────────────────────────┘
-    ↓
-┌─────────────────────────────────────┐
-│  Bidirectional LSTM (64 units)      │  → Capture du contexte bidirectionnel
-│  • Dropout : 0.2                    │
-│  • Recurrent Dropout : 0.2          │
-└─────────────────────────────────────┘
-    ↓
-┌─────────────────────────────────────┐
-│  Dense Layer (64 units, ReLU)       │  → Extraction de features
-└─────────────────────────────────────┘
-    ↓
-│  Dropout (0.5)                      │  → Régularisation
-    ↓
-┌─────────────────────────────────────┐
-│  Dense Layer (32 units, ReLU)       │  → Combinaison de features
-└─────────────────────────────────────┘
-    ↓
-│  Dropout (0.3)                      │  → Régularisation
-    ↓
-┌─────────────────────────────────────┐
-│  Dense Layer (1 unit, Sigmoid)      │  → Prédiction binaire (0-1)
-└─────────────────────────────────────┘
-    ↓
-Output : Probabilité SPAM (0 = Ham, 1 = Spam)
-```
+### Performances sur le jeu de test (1 028 messages, 124 spams), seuil 0,5
 
-### Hyperparamètres
+| Modèle | Accuracy | Precision | Recall | **F1 (spam)** | ROC-AUC | FP | FN |
+|---|---|---|---|---|---|---|---|
+| **TF-IDF + Régression logistique** | 0,9864 | 0,9435 | 0,9435 | **0,9435** | 0,9898 | 7 | 7 |
+| **DistilBERT** (transfer learning) | 0,9864 | 0,9583 | 0,9274 | **0,9426** | **0,9945** | 5 | 9 |
+| TF-IDF + Naive Bayes | 0,9844 | 0,9909 | 0,8790 | 0,9316 | 0,9865 | 1 | 15 |
+| BiLSTM | 0,9825 | 0,9649 | 0,8871 | 0,9244 | 0,9835 | 4 | 14 |
+| BiLSTM — tête dense simplifiée | 0,9805 | 0,9407 | 0,8952 | 0,9174 | 0,9893 | 7 | 13 |
+| BiLSTM + `class_weight` | 0,9786 | 0,9113 | 0,9113 | 0,9113 | 0,9804 | 11 | 11 |
+| Baseline trivial (tout ham) | 0,8794 | 0,0000 | 0,0000 | 0,0000 | — | 0 | 124 |
 
-| Paramètre | Valeur | Description |
-|-----------|--------|-------------|
-| **MAX_WORDS** | 5,000 | Taille du vocabulaire |
-| **MAX_LEN** | 100 | Longueur maximale des séquences |
-| **EMBEDDING_DIM** | 128 | Dimension des embeddings |
-| **LSTM Units** | 64 | Unités LSTM (bidirectionnel = 128 total) |
-| **Batch Size** | 32 | Taille des batches |
-| **Epochs** | 15 | Maximum d'époques (early stopping) |
-| **Optimizer** | Adam | Optimiseur adaptatif |
-| **Loss** | Binary Crossentropy | Fonction de perte binaire |
+### Ces écarts ne sont pas significatifs, et il faut le dire
 
-### Techniques utilisées
+La validation croisée 5 folds donne **F1 = 0,9442 ± 0,0101**. L'écart-type inter-folds
+(0,0101) est **onze fois plus grand** que l'écart entre la régression logistique
+(0,9435) et DistilBERT (0,9426).
 
-✅ **Bidirectional LSTM** : Capture le contexte dans les deux sens (passé → futur, futur → passé)
-✅ **Dropout régulier** : Prévient l'overfitting (0.3-0.5)
-✅ **Recurrent Dropout** : Régularisation spécifique aux RNN
-✅ **Early Stopping** : Arrête l'entraînement si pas d'amélioration (patience=3)
-✅ **ReduceLROnPlateau** : Réduit le learning rate si stagnation
-✅ **Stratified Split** : Préserve la distribution des classes (80/20)
+**Sur ce jeu de test, ces deux modèles sont à égalité.** Les départager sur la
+troisième décimale n'aurait aucun sens statistique. Le classement ci-dessus est
+indicatif, pas un verdict.
+
+### Le point qui compte : un baseline de 5 lignes fait aussi bien
+
+Une régression logistique sur TF-IDF fait au moins aussi bien qu'un BiLSTM et qu'un
+DistilBERT fine-tuné. Sur un corpus de 5 000 messages, très lexical — les spams se
+signalent par un vocabulaire commercial explicite (`FREE`, `WINNER`, `claim`, `£`) —
+**le deep learning n'apporte aucun gain d'accuracy**.
+
+C'est un résultat, pas un échec : sans baseline mesuré, on ne peut pas savoir si un
+modèle complexe sert à quelque chose.
 
 ---
 
-## 🚀 Installation
+## Choix du seuil de décision
 
-### Prérequis
+Le seuil 0,5 est une valeur par défaut, pas un choix. Les trois seuils testés
+(les deux premiers réglés sur la **validation**, appliqués ensuite au **test**) :
+
+| Seuil | Valeur | Precision | Recall | F1 | FP | FN | Coût (10×FP+FN) |
+|---|---|---|---|---|---|---|---|
+| Défaut | 0,500 | 0,9435 | 0,9435 | **0,9435** | 7 | 7 | 77 |
+| Optimal F1 (validation) | 0,530 | 0,9431 | 0,9355 | 0,9393 | 7 | 8 | 78 |
+| **Coût métier 10:1 (retenu)** | **0,935** | **1,0000** | 0,8306 | 0,9075 | **0** | 21 | **21** |
+
+**Interprétation.** Le seuil retenu sacrifie 11 points de rappel pour éliminer
+*tous* les faux positifs. C'est un choix délibéré, pas une optimisation aveugle du
+F1 : pour un opérateur télécom, bloquer le SMS de confirmation bancaire d'un client
+coûte bien plus cher que laisser passer un spam de plus.
+
+### Projection sur 1 000 000 de SMS reçus
+
+| | Volume |
+|---|---|
+| Spams bloqués | 100 195 |
+| Spams passés au travers | 20 428 |
+| **Messages légitimes bloqués à tort** | **0** |
+
+C'est la dernière ligne qui pilote le choix du seuil : c'est la seule erreur dont
+l'opérateur est directement responsable vis-à-vis de son client.
+
+---
+
+## Transfer learning
+
+L'énoncé le suggère explicitement :
+
+> *You do not have access to a whole lot of data, perhaps channeling the power of a
+> more sophisticated model trained on billions of observations might help!*
+
+**DistilBERT** (`distilbert-base-uncased`, 66 955 010 paramètres, contre 749 185 pour
+le BiLSTM) a été fine-tuné 2 epochs sur CPU (15 min), lr 2e-5, `max_length=64`.
+
+### Ce que le transfer learning apporte réellement ici
+
+**Pas l'accuracy** — DistilBERT est à égalité avec une régression logistique.
+
+**La robustesse aux graphies déformées**, mesurée explicitement. Les spammeurs écrivent
+`FR33`, `cl4im`, `W1NNER` pour passer les filtres lexicaux. Le notebook prend les vrais
+spams du jeu de test détectés par les deux modèles, leur applique une substitution
+leetspeak, et compte combien sont encore détectés (**107 spams** concernés) :
+
+| | BiLSTM | DistilBERT |
+|---|---|---|
+| Probabilité moyenne avant | 99,0 % | 99,7 % |
+| Probabilité moyenne après | 94,1 % | 99,9 % |
+| **Encore détectés** | **96,3 %** | **100,0 %** |
+| Spams perdus | 4 | 0 |
+
+Le mécanisme est vérifiable : le vocabulaire du BiLSTM est figé à 5 000 mots, donc
+`fr33` devient un `<OOV>` vide de sens. Le tokenizer WordPiece de DistilBERT le découpe
+en sous-mots (`fr` + `##33`) et conserve une partie du signal.
+
+L'avantage est **modeste** à ce niveau de déformation, mais il va dans le sens attendu —
+et c'est exactement ce qu'un jeu de test figé ne peut pas mesurer.
+
+---
+
+## Architecture du BiLSTM
+
+```
+Input (100 tokens)
+    ↓ Embedding (5 000 mots × 128 dims)
+    ↓ Bidirectional LSTM (64 unités → 128)
+    ↓ Dense (64, ReLU) + Dropout (0.5)
+    ↓ Dense (32, ReLU) + Dropout (0.3)
+    ↓ Dense (1, Sigmoid)
+```
+
+**749 185 paramètres.** EarlyStopping (patience 3, `restore_best_weights`) +
+ReduceLROnPlateau, `validation_data` explicite.
+
+Deux variantes ont été testées en ablation : `class_weight` équilibré (recall spam ↑,
+mais 11 faux positifs au lieu de 4) et une tête dense simplifiée (résultat équivalent —
+la profondeur de la tête n'apportait rien).
+
+`recurrent_dropout` a été retiré : il désactive le noyau LSTM optimisé et divise la
+vitesse d'entraînement par ~5 pour un gain de régularisation nul ici.
+
+---
+
+## Reproductibilité
+
+Toutes les graines sont fixées (`random`, `numpy`, `tensorflow`, `torch`), et
+`TF_ENABLE_ONEDNN_OPTS=0` garantit un calcul CPU déterministe. **Deux exécutions du
+notebook donnent exactement les mêmes chiffres** — c'est ce qui permet au README de
+rester aligné sur le notebook.
+
+Le notebook a été exécuté de bout en bout (« Restart & Run All ») : **46 cellules de
+code, compteurs d'exécution contigus de 1 à 46, aucune erreur.**
+
+---
+
+## Installation
+
 ```bash
-# Python 3.8 ou supérieur
-python --version
-```
-
-### Étape 1 : Cloner le repository
-```bash
-git clone <repository-url>
-cd att_project
-```
-
-### Étape 2 : Installer les dépendances
-```bash
-# Installer TensorFlow et les autres packages
-pip install tensorflow pandas numpy scikit-learn matplotlib seaborn jupyter
-
-# Vérifier l'installation
-python -c "import tensorflow as tf; print(tf.__version__)"
-```
-
-### Étape 3 : Lancer le notebook
-```bash
-# Démarrer Jupyter Notebook
+pip install -r requirements.txt
 jupyter notebook spam_detector_final.ipynb
 ```
 
+Python 3.11+ (testé sur 3.13.5), TensorFlow 2.20, Keras 3.13, PyTorch 2.13 CPU,
+transformers 5.1. Aucun GPU requis (~20 min de bout en bout, dominées par le
+fine-tuning de DistilBERT).
+
+> **Proxy TLS d'entreprise** : si le téléchargement HuggingFace échoue avec
+> `CERTIFICATE_VERIFY_FAILED`, le notebook reconstitue automatiquement un bundle CA
+> depuis le magasin de certificats Windows (section 7). Aucune vérification SSL n'est
+> désactivée.
+
 ---
 
-## 💻 Utilisation
+## Utilisation du modèle sauvegardé
 
-### Option 1 : Exécuter le notebook complet
-Ouvrir `spam_detector_final.ipynb` et exécuter toutes les cellules séquentiellement.
-
-### Option 2 : Charger le modèle pré-entraîné
 ```python
 import pickle
-import tensorflow as tf
 from tensorflow.keras.models import load_model
 from tensorflow.keras.preprocessing.sequence import pad_sequences
 
-# Charger le modèle
-model = load_model('att_spam_detector_lstm.h5')
+modele = load_model('att_spam_detector_lstm.keras')
+tokenizer = pickle.load(open('tokenizer.pkl', 'rb'))
+params = pickle.load(open('model_params.pkl', 'rb'))
 
-# Charger le tokenizer
-with open('tokenizer.pkl', 'rb') as f:
-    tokenizer = pickle.load(f)
-
-# Charger les paramètres
-with open('model_params.pkl', 'rb') as f:
-    params = pickle.load(f)
-
-print("✅ Modèle chargé avec succès!")
+def predire_spam(message):
+    seq = tokenizer.texts_to_sequences([normalise(message)])   # normalise() : cf. notebook §4
+    pad = pad_sequences(seq, maxlen=params['MAX_LEN'],
+                        padding=params['padding'], truncating=params['truncating'])
+    proba = float(modele.predict(pad, verbose=0)[0][0])
+    return ('SPAM' if proba > params['seuil_lstm'] else 'HAM'), proba
 ```
 
-### Option 3 : Faire des prédictions
-```python
-def predict_spam(message):
-    """
-    Prédit si un message est un spam
+`model_params.pkl` embarque le **seuil de décision** en plus des hyperparamètres : un
+modèle sauvegardé sans son seuil est inutilisable, on ne saurait pas où couper. Les
+paramètres de padding y sont aussi stockés, ce qui garantit que l'inférence encode le
+texte **exactement** comme l'entraînement.
 
-    Args:
-        message (str): Le message à analyser
+Le notebook vérifie que le modèle rechargé depuis le disque produit des prédictions
+strictement identiques (écart maximal mesuré : `0.00e+00`).
 
-    Returns:
-        tuple: (label, probabilité)
-    """
-    # Prétraitement
-    sequence = tokenizer.texts_to_sequences([message])
-    padded = pad_sequences(sequence, maxlen=params['MAX_LEN'], padding='post')
+### Démonstration sur 8 messages inédits
 
-    # Prédiction
-    prediction = model.predict(padded, verbose=0)[0][0]
-    label = 'SPAM' if prediction > 0.5 else 'HAM'
+| Message | Attendu | BiLSTM | DistilBERT |
+|---|---|---|---|
+| Hey, are you free for dinner tonight? | HAM | ✅ 0,5 % | ✅ 0,1 % |
+| WINNER!! You have won a $1000 prize! Call now to claim! | SPAM | ✅ 99,5 % | ✅ 99,7 % |
+| Can you pick up some milk on your way home? | HAM | ✅ 0,1 % | ✅ 0,1 % |
+| URGENT: Your account will be closed. Click here immediately! | SPAM | ❌ 6,7 % | ✅ 65,7 % |
+| Meeting at 3pm in conference room B | HAM | ✅ 0,0 % | ✅ 2,1 % |
+| Congratulations! You've been selected for a FREE iPhone… | SPAM | ✅ 88,6 % | ✅ 99,8 % |
+| Sorry I'm running late, be there in 10 minutes | HAM | ✅ 0,0 % | ✅ 0,1 % |
+| CLAIM YOUR FREE PRIZE NOW! Limited time offer!!! | SPAM | ✅ 88,1 % | ✅ 99,7 % |
+| | | **7/8** | **8/8** |
 
-    return label, prediction
-
-# Exemples
-messages = [
-    "Hey, are you free for dinner tonight?",
-    "WINNER!! You have won a $1000 prize! Call now!",
-    "Meeting at 3pm in conference room B"
-]
-
-for msg in messages:
-    label, prob = predict_spam(msg)
-    emoji = "🚨" if label == 'SPAM' else "✅"
-    print(f"{emoji} {label} ({prob:.2%}): {msg}")
-```
-
-**Résultat** :
-```
-✅ HAM (0.11%): Hey, are you free for dinner tonight?
-🚨 SPAM (99.97%): WINNER!! You have won a $1000 prize! Call now!
-✅ HAM (0.03%): Meeting at 3pm in conference room B
-```
+Le seul échec du BiLSTM est un message de **phishing** sans marqueur commercial
+(`URGENT`, `account`, `click here`) — un registre sous-représenté dans un corpus de
+2011, dominé par le spam publicitaire. DistilBERT le rattrape.
 
 ---
 
-## 📈 Résultats & Performance
+## Analyse des erreurs
 
-### Performances sur le Test Set (1,115 messages)
+Au seuil retenu : **0 faux positif**, 21 faux négatifs.
 
-| Métrique | Score | Détail |
-|----------|-------|--------|
-| **Accuracy** | **98.83%** | 1,102 / 1,115 messages correctement classés |
-| **Precision** | **100.00%** | Aucun faux positif (0 Ham classé Spam) |
-| **Recall** | **91.28%** | 91.28% des spams détectés |
-| **F1-Score** | **95.44%** | Équilibre précision/rappel |
-| **Loss** | **0.0549** | Très faible erreur de classification |
-
-### Performance par classe
-
-**Classe Ham (messages légitimes) - 966 messages**
-| Métrique | Score |
-|----------|-------|
-| Precision | 98.67% |
-| Recall | 100.00% |
-| F1-Score | 99.33% |
-
-✅ **Aucun message légitime classé comme spam** (0 faux positifs)
-✅ Tous les messages légitimes sont préservés
-
-**Classe Spam - 149 messages**
-| Métrique | Score |
-|----------|-------|
-| Precision | 100.00% |
-| Recall | 91.28% |
-| F1-Score | 95.44% |
-
-✅ **Tous les messages détectés comme spam sont effectivement des spams**
-⚠️ 13 spams (8.72%) ne sont pas détectés (faux négatifs)
-
-### Matrice de confusion
+Les spams manqués ne sont pas plus courts que les autres (138 vs 136 caractères), mais
+ils affichent nettement moins de marqueurs commerciaux explicites : **52 % contre 70 %**
+pour les spams détectés. Ce sont des messages au ton conversationnel, des quiz, ou des
+marques légitimes détournées :
 
 ```
-                    Prédiction
-              Ham           Spam
-Réel  Ham    966 (100%)     0 (0%)      → 0 faux positifs
-      Spam    13 (8.7%)   136 (91.3%)   → 13 faux négatifs
+"In The Simpsons Movie released in July 2007 name the band that died..."   6,6 %
+"dating:i have had two of these. Only started after i sent a text..."     10,7 %
 ```
 
-### Interprétation
-
-✅ **Points forts** :
-- **Precision parfaite (100%)** : Aucun message légitime n'est incorrectement bloqué
-- **Recall excellent sur Ham (100%)** : Tous les messages légitimes passent
-- **Accuracy très élevée (98.83%)** : Performance globale exceptionnelle
-- **Pas de faux positifs** : Aucun risque de bloquer des messages importants
-
-⚠️ **Point d'attention** :
-- **Recall sur Spam (91.28%)** : 13 spams sur 149 ne sont pas détectés
-- Ces spams non détectés sont souvent des messages subtils ou ambigus
-
-**Conclusion** : Le modèle privilégie la **protection des messages légitimes** (0 faux positifs) tout en maintenant une excellente détection du spam (91.28%). Ce compromis est **optimal pour un environnement de production** où bloquer un message important serait plus critique que laisser passer quelques spams.
-
-### Courbes d'apprentissage
-
-**Loss** : Décroissance rapide et convergence en ~6 époques
-**Accuracy** : Atteint 98%+ dès l'époque 2, stable ensuite
-**Early Stopping** : Activé à l'époque 6 (pas d'amélioration après époque 3)
+C'est la limite d'un modèle purement lexical, et l'argument principal pour un
+réentraînement continu en production.
 
 ---
 
-## 🔍 Analyse des erreurs
+## Limites
 
-### Faux Positifs : 0 cas ✅
-Aucun message légitime n'a été incorrectement classé comme spam. **Performance parfaite** sur cette métrique critique.
+- **Taille du jeu de test** : 1 028 messages dont 124 spams. Le notebook affiche les
+  intervalles de Wilson à 95 % : la precision de 100 % au seuil retenu repose sur
+  103 détections, son IC est **[96,4 % ; 100 %]**. On ne revendique pas la perfection.
+- **Corpus daté (2011) et anglophone** : le spam SMS de 2026 a évolué (smishing,
+  usurpation de marque, liens raccourcis). C'est exactement le cas où le BiLSTM échoue
+  dans la démo ci-dessus.
+- **Vocabulaire figé à 5 000 mots** pour le BiLSTM (couverture 96 % des occurrences) :
+  tout mot nouveau devient `<OOV>`.
 
-### Faux Négatifs : 13 cas (8.72% des spams)
+## Pistes de mise en production
 
-Exemples de spams non détectés :
-
-1. **"ringtoneking 84484"**
-   - Confiance : 0.50% (classé Ham)
-   - Raison : Message très court, pas de mots-clés spam évidents
-
-2. **"Sorry I missed your call let's talk when you have the time. I'm on 07090201529"**
-   - Confiance : 0.09% (classé Ham)
-   - Raison : Ton conversationnel, ressemble à un message légitime
-
-3. **"Latest News! Police station toilet stolen, cops have nothing to go on!"**
-   - Confiance : 1.57% (classé Ham)
-   - Raison : Ressemble à une blague, pas de call-to-action spam
-
-4. **"Bloomberg - Message center +447797706009 Why wait? Apply for your future http://careers.bloomberg.com"**
-   - Confiance : 33.45% (classé Ham)
-   - Raison : Message professionnel légitime de Bloomberg
-
-**Conclusion** : Les faux négatifs sont majoritairement des **spams subtils** ou des **messages ambigus** qui ressemblent à du contenu légitime. Le modèle est conservateur pour éviter les faux positifs.
+1. **Boucle de retour utilisateur** : le bouton « signaler comme spam » alimente le jeu
+   d'entraînement, réentraînement mensuel.
+2. **Surveillance de la dérive** : suivre la distribution des probabilités prédites ;
+   un décalage signale que les spammeurs ont changé de méthode.
+3. **Deux seuils plutôt qu'un** : bloquer au-dessus d'un seuil haut, mettre en
+   quarantaine dans la zone d'incertitude, laisser passer en dessous.
+4. **A/B test du seuil** sur une fraction du trafic avant généralisation.
 
 ---
 
-## 🧪 Tests sur nouveaux messages
+## Structure du projet
 
-Le modèle a été testé sur 8 messages inédits :
-
-| Message | Prédiction | Confiance |
-|---------|------------|-----------|
-| "Hey, are you free for dinner tonight?" | ✅ HAM | 0.11% |
-| "WINNER!! You have won a $1000 prize! Call now!" | 🚨 SPAM | **99.97%** |
-| "Can you pick up some milk on your way home?" | ✅ HAM | 0.02% |
-| "URGENT: Your account will be closed. Click here!" | 🚨 SPAM | **75.09%** |
-| "Meeting at 3pm in conference room B" | ✅ HAM | 0.03% |
-| "Congratulations! FREE iPhone. Text YES to claim" | 🚨 SPAM | **99.77%** |
-| "Sorry I'm running late, be there in 10 minutes" | ✅ HAM | 0.05% |
-| "CLAIM YOUR FREE PRIZE NOW! Limited time!!" | 🚨 SPAM | **99.20%** |
-
-**Résultat** : 8/8 prédictions correctes (100%) avec des niveaux de confiance très élevés.
-
+```
+jedha-att-project/
+├── README.md                       # Ce document
+├── requirements.txt                # Dépendances épinglées
+├── spam-data.csv                   # Dataset (5 572 SMS bruts)
+├── spam_detector_final.ipynb       # Notebook principal (exécuté de bout en bout)
+├── att_spam_detector_lstm.keras    # BiLSTM entraîné (format natif Keras 3)
+├── att_spam_detector_lstm.h5       # Idem, format legacy (compatibilité)
+├── tokenizer.pkl                   # Tokenizer Keras
+├── model_params.pkl                # Hyperparamètres + seuils de décision
+├── metrics.json                    # Métriques de tous les modèles
+└── distilbert_spam/                # DistilBERT fine-tuné (~257 Mo, non versionné)
+```
